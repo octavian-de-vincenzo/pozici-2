@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from "react";
+import React, { useRef, useState, useEffect, useCallback } from "react";
 import Webcam from "react-webcam";
 
 const frameOptions = [
@@ -41,33 +41,19 @@ export default function Photobooth() {
   const [draggingSticker, setDraggingSticker] = useState(null);
   const [selectedSticker, setSelectedSticker] = useState(null);
 
-  const row = { display: "flex", gap: 40, alignItems: "flex-start" };
-
-  // --- frames ---
-  useEffect(() => {
-    if (!selectedFrame) return;
-    const img = new Image();
-    img.src = selectedFrame;
-    img.onload = () => {
-      frameImgRef.current = img;
-      drawCanvas();
-    };
-  }, [selectedFrame]);
-
-  const drawCanvas = () => {
+  // Draw canvas
+  const drawCanvas = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
 
-    // dimensiune canvas
-    const frameWidth = frameImgRef.current?.width || 953;
-    const frameHeight = frameImgRef.current?.height || 599;
+    const frameWidth = frameImgRef.current?.width || SLOT_WIDTH;
+    const frameHeight = frameImgRef.current?.height || SLOT_HEIGHT;
     canvas.width = frameWidth;
     canvas.height = frameHeight;
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // desenează pozele
     photos.forEach(p => {
       const slot = slots[p.slotIndex];
       const drawW = p.img.width * p.scale;
@@ -83,10 +69,8 @@ export default function Photobooth() {
       ctx.restore();
     });
 
-    // desenează frame
     if (frameImgRef.current) ctx.drawImage(frameImgRef.current, 0, 0, frameWidth, frameHeight);
 
-    // desenează stickere
     stickers.forEach((s, i) => {
       ctx.drawImage(s.img, s.x, s.y, 150, 150);
       if (i === selectedSticker) {
@@ -95,11 +79,20 @@ export default function Photobooth() {
         ctx.strokeRect(s.x, s.y, 150, 150);
       }
     });
-  };
+  }, [photos, stickers, selectedSticker, slots]);
 
-  useEffect(drawCanvas, [photos, stickers, selectedSticker, photoCount, selectedFrame]);
+  useEffect(() => {
+    if (!selectedFrame) return;
+    const img = new Image();
+    img.src = selectedFrame;
+    img.onload = () => {
+      frameImgRef.current = img;
+      drawCanvas();
+    };
+  }, [selectedFrame, drawCanvas]);
 
-  // --- handlers ---
+  useEffect(drawCanvas, [photos, stickers, selectedSticker, drawCanvas]);
+
   const handleBack = () => {
     if (mode === "decorate") {
       setMode("photo");
@@ -123,8 +116,13 @@ export default function Photobooth() {
     const drawH = img.height * scale;
     const offsetY = drawH > SLOT_HEIGHT ? (SLOT_HEIGHT - drawH) / 2 : 0;
 
-    setPhotos(p => [...p, { img, slotIndex: photoCount, scale, offsetX: 0, offsetY }]);
+    setPhotos(p => [
+      ...p,
+      { img, slotIndex: photoCount, scale, offsetX: 0, offsetY }
+    ]);
+
     setCanTakePhoto(true);
+
     setPhotoCount(c => {
       const next = c + 1;
       if (next === 4) setMode("decorate");
@@ -144,7 +142,6 @@ export default function Photobooth() {
     if (!canTakePhoto || countdown !== null) return;
     setCanTakePhoto(false);
     setCountdown(3);
-
     let current = 3;
     const interval = setInterval(() => {
       current -= 1;
@@ -186,10 +183,9 @@ export default function Photobooth() {
     };
   };
 
+  // Drag Photos & Stickers
   const handleMouseDown = e => {
     const { x, y } = getCoords(e);
-
-    // drag photo
     if (mode === "photo") {
       for (let i = photos.length - 1; i >= 0; i--) {
         const p = photos[i];
@@ -197,8 +193,10 @@ export default function Photobooth() {
         const w = p.img.width * p.scale;
         const h = p.img.height * p.scale;
 
-        if (x >= slot.x + p.offsetX && x <= slot.x + p.offsetX + w &&
-            y >= slot.y + p.offsetY && y <= slot.y + p.offsetY + h) {
+        if (x >= slot.x + p.offsetX &&
+            x <= slot.x + p.offsetX + w &&
+            y >= slot.y + p.offsetY &&
+            y <= slot.y + p.offsetY + h) {
           setDraggingPhoto(i);
           setDragOffset({ x: x - slot.x - p.offsetX, y: y - slot.y - p.offsetY });
           return;
@@ -206,7 +204,6 @@ export default function Photobooth() {
       }
     }
 
-    // drag sticker
     if (mode === "decorate") {
       for (let i = stickers.length - 1; i >= 0; i--) {
         const s = stickers[i];
@@ -230,12 +227,10 @@ export default function Photobooth() {
         const slot = slots[p.slotIndex];
         const w = p.img.width * p.scale;
         const h = p.img.height * p.scale;
-
         p.offsetX = x - slot.x - dragOffset.x;
         p.offsetY = y - slot.y - dragOffset.y;
         p.offsetX = Math.min(Math.max(p.offsetX, SLOT_WIDTH - w), 0);
         p.offsetY = Math.min(Math.max(p.offsetY, SLOT_HEIGHT - h), 0);
-
         return updated;
       });
     }
@@ -254,12 +249,14 @@ export default function Photobooth() {
     setDraggingSticker(null);
   };
 
+  // Stickers
   const addSticker = src => {
     const img = new Image();
     img.src = src;
-    img.onload = () => setStickers(prev => [...prev, { img, x: 400, y: 100 }]);
+    img.onload = () => setStickers(s => [...s, { img, x: 400, y: 100 }]);
   };
 
+  // Delete sticker with Delete/Backspace
   useEffect(() => {
     const handleKeyDown = e => {
       if ((e.key === "Delete" || e.key === "Backspace") &&
@@ -279,105 +276,51 @@ export default function Photobooth() {
     a.click();
   };
 
-  // --- JSX final ---
+  // Styles
+  const centerCol = { display: "flex", flexDirection: "column", alignItems: "center", gap: 20 };
+  const topBar = { width: "100%", maxWidth: 700, height: 60, position: "relative", marginBottom: 20, display: "flex", alignItems: "center", justifyContent: "center" };
+  const buttonStyle = { padding: "10px 20px", fontSize: 20, cursor: "pointer", fontFamily: "CantikaCute", color: "#8c5b4a", border: "2px solid #8c5b4a", borderRadius: 8, background: "white" };
+  const frameThumb = { width: 180, cursor: "pointer", borderRadius: 12, boxShadow: "0 8px 8px rgba(0,0,0,0.15)" };
+  const titleBar = { margin: 0, lineHeight: "60px", textAlign: "center", width: "100%" };
+  const mainContent = { display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "flex-start", gap: 24 };
+
   return (
     <div style={centerCol}>
       <div style={topBar}>
-        {selectedFrame && (
-          <button style={{ ...buttonStyle, position: "absolute", left: 0, top: 10, height: 40 }} onClick={handleBack}>
-            ← Back
-          </button>
-        )}
+        {selectedFrame && <button style={{ ...buttonStyle, position: "absolute", left: 0, top: 10, height: 40, padding: "0 16px", lineHeight: "40px" }} onClick={handleBack}>← Back</button>}
         <h1 style={titleBar}>
-          {!selectedFrame
-            ? "₊✩‧₊˚ Select a frame˚₊✩‧₊"
-            : mode === "photo"
-              ? "⋆｡‧˚ʚ Smile :)ɞ˚‧｡⋆"
-              : ". ݁₊ ⊹ . ݁Let’s decorate . ⊹ ₊ ݁."}
+          {!selectedFrame ? "₊✩‧₊˚ Select a frame" : mode === "photo" ? "⋆｡‧˚ʚ Smile :)ɞ˚‧｡⋆" : ". ݁₊ ⊹ . ݁Let’s decorate . ⊹ ₊ ݁."}
         </h1>
       </div>
 
       <div style={mainContent}>
-        {!selectedFrame ? (
-          <div style={{ display: "flex", gap: 24 }}>
-            {frameOptions.map(src => (
-              <img key={src} src={src} alt="frame" onClick={() => setSelectedFrame(src)}
-                style={{ ...frameThumb, cursor: "pointer" }} />
-            ))}
-          </div>
-        ) : (
-          <div style={row}>
-            <div>
-              {mode === "photo" && (
-                <>
-                  <div style={{ position: "relative", width: 400 }}>
-                    <Webcam
-                      audio={false}
-                      ref={webcamRef}
-                      screenshotFormat="image/png"
-                      videoConstraints={videoConstraints}
-                      mirrored
-                      style={{ width: "100%", borderRadius: 12 }}
-                    />
-                    {countdown != null && (
-                      <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 96, fontWeight: "bold", color: "white", textShadow: "0 4px 20px rgba(0,0,0,0.6)", background: "rgba(0,0,0,0.25)", borderRadius: 12 }}>
-                        {countdown}
-                      </div>
-                    )}
-                  </div>
-
-                  <div style={{ marginTop: 16, display: "flex", gap: 12 }}>
-                    {canTakePhoto && (
-                      <>
-                        <button style={buttonStyle} onClick={capturePhoto}>Take Photo</button>
-                        <label style={{ ...buttonStyle, cursor: "pointer" }}>
-                          Upload
-                          <input type="file" accept="image/*" onChange={uploadPhoto} style={{ display: "none" }} />
-                        </label>
-                      </>
-                    )}
-                    {photoCount > 0 && (
-                      <button style={{ ...buttonStyle, fontSize: 22, padding: "4px 10px" }} onClick={redoLastPhoto}>⟳</button>
-                    )}
-                  </div>
-                </>
-              )}
-
-              {mode === "decorate" && (
-                <div style={{ display: "flex", gap: 12, marginBottom: 16 }}>
-                  {stickerOptions.map(src => (
-                    <img key={src} src={src} alt="sticker" onClick={() => addSticker(src)} style={{ width: 50, cursor: "pointer" }} />
-                  ))}
-                </div>
-              )}
+        {!selectedFrame ? frameOptions.map(src => (
+          <img key={src} src={src} alt="frame" onClick={() => setSelectedFrame(src)}
+               onMouseEnter={e => { e.currentTarget.style.transform = "scale(1.08)"; e.currentTarget.style.boxShadow = "0 12px 30px rgba(255,122,162,0.45)"; }}
+               onMouseLeave={e => { e.currentTarget.style.transform = "scale(1)"; e.currentTarget.style.boxShadow = frameThumb.boxShadow; }}
+               style={{ ...frameThumb, transition: "transform 0.25s ease, box-shadow 0.25s ease" }}
+          />
+        )) : (
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16 }}>
+            {mode === "photo" &&
+              <div style={{ position: "relative", width: "100%", maxWidth: 400 }}>
+                <Webcam audio={false} ref={webcamRef} screenshotFormat="image/png" videoConstraints={videoConstraints} mirrored style={{ width: "100%", borderRadius: 12 }} />
+                {countdown !== null && <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 64, fontWeight: "bold", color: "white", textShadow: "0 4px 20px rgba(0,0,0,0.6)", background: "rgba(0,0,0,0.25)", borderRadius: 12 }}>{countdown}</div>}
+              </div>
+            }
+            <div style={{ display: "flex", gap: 12 }}>
+              {canTakePhoto && <>
+                <button style={buttonStyle} onClick={capturePhoto}>Take Photo</button>
+                <label style={{ ...buttonStyle, cursor: "pointer" }}>Upload<input type="file" accept="image/*" onChange={uploadPhoto} style={{ display: "none" }} /></label>
+              </>}
+              {photoCount > 0 && <button style={{ ...buttonStyle, fontSize: 22, padding: "4px 10px" }} onClick={redoLastPhoto}>⟳</button>}
             </div>
-
-            <div>
-              <canvas
-                ref={canvasRef}
-                style={{ width: 200, height: 500, borderRadius: 16, boxShadow: "0 10px 30px rgba(0,0,0,0.15)", cursor: mode === "decorate" ? "grab" : "default" }}
-                onMouseDown={handleMouseDown}
-                onMouseMove={handleMouseMove}
-                onMouseUp={handleMouseUp}
-              />
-              {mode === "decorate" && (
-                <div style={{ marginTop: 16, display: "flex", justifyContent: "center" }}>
-                  <button style={buttonStyle} onClick={downloadPhoto}>Download</button>
-                </div>
-              )}
-            </div>
+            <canvas ref={canvasRef} style={{ width: "100%", maxWidth: 600, height: "auto", aspectRatio: `${SLOT_WIDTH} / ${SLOT_HEIGHT}`, borderRadius: 16, boxShadow: "0 10px 30px rgba(0,0,0,0.15)" }} onMouseDown={handleMouseDown} onMouseMove={handleMouseMove} onMouseUp={handleMouseUp} />
+            {mode === "decorate" && <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>{stickerOptions.map(src => <img key={src} src={src} alt="sticker" onClick={() => addSticker(src)} style={{ width: 50, cursor: "pointer" }} />)}</div>}
+            {mode === "decorate" && <button style={buttonStyle} onClick={downloadPhoto}>Download</button>}
           </div>
         )}
       </div>
     </div>
   );
 }
-
-// --- STYLES ---
-const centerCol = { display: "flex", flexDirection: "column", alignItems: "center", gap: 20 };
-const topBar = { width: 700, height: 60, position: "relative", marginBottom: 20, display: "flex", alignItems: "center", justifyContent: "center" };
-const buttonStyle = { padding: "10px 20px", fontSize: 20, cursor: "pointer", fontFamily: "CantikaCute", color: "#8c5b4a", border: "2px solid #8c5b4a", borderRadius: 8, background: "white" };
-const row = { display: "flex", gap: 40, alignItems: "flex-start" };
-const frameThumb = { width: 180, borderRadius: 12, boxShadow: "0 8px 8px rgba(0,0,0,0.15)" };
-const titleBar = { margin: 0, lineHeight: "60px", textAlign: "center", width: "100%" };
-const mainContent = { height: 600, width: 700, display: "flex", justifyContent: "center", alignItems: "flex-start" };
